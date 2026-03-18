@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import os
 import uuid
@@ -6,7 +7,7 @@ from pathlib import Path
 
 import aiofiles
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -20,10 +21,13 @@ load_dotenv()
 app = FastAPI(title="User Flow Audit")
 
 OUTPUTS_DIR = Path("outputs")
+UPLOADS_DIR = Path("uploads")
 OUTPUTS_DIR.mkdir(exist_ok=True)
+UPLOADS_DIR.mkdir(exist_ok=True)
 
-# In-memory job store
 jobs: dict[str, dict] = {}
+
+ALLOWED_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
 
 
 # ── Static & frontend ─────────────────────────────────────────────────────────
@@ -37,7 +41,7 @@ async def index():
         return await f.read()
 
 
-# ── Start audit from Figma URL ────────────────────────────────────────────────
+# ── V1: Figma prototype audit ─────────────────────────────────────────────────
 
 class AuditRequest(BaseModel):
     figma_url: str
@@ -53,20 +57,16 @@ async def start_audit(req: AuditRequest):
 
     job_id = str(uuid.uuid4())
     jobs[job_id] = {
-        "status": "running",
-        "figma_url": req.figma_url,
-        "progress": 0,
-        "total": 0,
+        "status": "running", "mode": "figma",
+        "progress": 0, "total": 0,
         "current_screen": "Fetching Figma file...",
-        "report": None,
-        "error": None,
+        "report": None, "error": None,
     }
-
-    asyncio.create_task(_run_audit(job_id, req.figma_url, req.figma_token))
+    asyncio.create_task(_run_figma_audit(job_id, req.figma_url, req.figma_token))
     return {"job_id": job_id, "status": "running"}
 
 
-async def _run_audit(job_id: str, figma_url: str, figma_token: str):
+async def _run_figma_audit(job_id: str, figma_url: str, figma_token: str):
     job = jobs[job_id]
 
     def add_log(message: str):
@@ -83,21 +83,14 @@ async def _run_audit(job_id: str, figma_url: str, figma_token: str):
 
     try:
         add_log("Starting audit...")
-
-        # Step 1: Extract frames from Figma
         frames = await asyncio.to_thread(extract_figma_frames, figma_url, figma_token, job_id, figma_log)
 
         if not frames:
-            raise ValueError(
-                f"No screen images could be extracted. "
-                f"Visited {len(frames)} nodes but none had exportable images. "
-                f"Check that the prototype link includes a valid starting-point-node-id."
-            )
+            raise ValueError("No screens could be extracted. Check that the prototype link includes a valid starting-point-node-id.")
 
         job["total"] = len(frames)
         add_log(f"Found {len(frames)} screens. Starting AI analysis...")
 
-        # Step 2: Analyze with Claude Vision
         async def on_progress(current: int, total: int, screen: str):
             job["progress"] = current
             job["total"] = total
@@ -108,13 +101,111 @@ async def _run_audit(job_id: str, figma_url: str, figma_token: str):
 
         frame_results = await analyze_frames(frames, job_id, progress_callback=on_progress)
 
-        # Step 3: Aggregate
         add_log("Aggregating findings...")
         report = aggregate(frame_results)
 
         add_log("Building report...")
-        report_path = OUTPUTS_DIR / f"{job_id}_report.json"
-        async with aiofiles.open(report_path, "w") as f:
+        async with aiofiles.open(OUTPUTS_DIR / f"{job_id}_report.json", "w") as f:
+            await f.write(json.dumps(report, indent=2))
+
+        job["report"] = report
+        job["status"] = "complete"
+        add_log("Audit complete.")
+
+    except Exception as e:
+        job["status"] = "error"
+        job["error"] = str(e)
+
+
+# ── V2: Screenshot audit ──────────────────────────────────────────────────────
+
+@app.post("/audit/screenshots/start")
+async def start_screenshot_audit(
+    files: list[UploadFile] = File(...),
+    screen_names: str = Form(default=""),
+    flow_description: str = Form(default=""),
+):
+    if not files:
+        raise HTTPException(400, "At least one screenshot is required.")
+
+    # Validate file types
+    for f in files:
+        if f.content_type not in ALLOWED_IMAGE_TYPES:
+            raise HTTPException(400, f"Unsupported file type: {f.content_type}. Use PNG, JPEG, or WebP.")
+
+    job_id = str(uuid.uuid4())
+    jobs[job_id] = {
+        "status": "running", "mode": "screenshots",
+        "progress": 0, "total": len(files),
+        "current_screen": "Reading screenshots...",
+        "report": None, "error": None,
+    }
+
+    # Read file contents immediately before background task
+    file_data = []
+    names_list = [n.strip() for n in screen_names.split(",") if n.strip()]
+    for i, upload in enumerate(files):
+        content = await upload.read()
+        name = names_list[i] if i < len(names_list) else upload.filename or f"Screen {i+1}"
+        file_data.append({
+            "name": name,
+            "content": content,
+            "content_type": upload.content_type,
+        })
+
+    asyncio.create_task(_run_screenshot_audit(job_id, file_data, flow_description))
+    return {"job_id": job_id, "status": "running"}
+
+
+async def _run_screenshot_audit(job_id: str, file_data: list[dict], flow_description: str):
+    job = jobs[job_id]
+
+    def add_log(message: str):
+        job.setdefault("logs", []).append(message)
+        job["current_screen"] = message
+
+    try:
+        add_log(f"Preparing {len(file_data)} screenshots for analysis...")
+
+        # Build frames list in the same format analyzer.py expects
+        job_dir = UPLOADS_DIR / job_id
+        job_dir.mkdir(parents=True, exist_ok=True)
+
+        frames = []
+        for i, fd in enumerate(file_data):
+            ext = "png" if "png" in fd["content_type"] else "jpg"
+            img_path = job_dir / f"screen_{i:03d}.{ext}"
+            img_path.write_bytes(fd["content"])
+
+            frames.append({
+                "id": f"screen_{i}",
+                "name": fd["name"],
+                "order": i,
+                "image_path": str(img_path),
+                "annotated_image_path": str(img_path),  # no annotation for screenshots
+                "hotspots": [],
+                "destination_name": file_data[i+1]["name"] if i + 1 < len(file_data) else None,
+                "flow_description": flow_description,
+            })
+
+        job["total"] = len(frames)
+        add_log(f"Analyzing {len(frames)} screens...")
+
+        async def on_progress(current: int, total: int, screen: str):
+            job["progress"] = current
+            job["total"] = total
+            msg = f"Analyzing screen {current}/{total}: {screen}"
+            job["current_screen"] = msg
+            job["step"] = "analyze"
+            job.setdefault("logs", []).append(msg)
+
+        frame_results = await analyze_frames(frames, job_id, progress_callback=on_progress)
+
+        add_log("Aggregating findings...")
+        report = aggregate(frame_results)
+
+        add_log("Building report...")
+        async with aiofiles.open(OUTPUTS_DIR / f"{job_id}_report.json", "w") as f:
             await f.write(json.dumps(report, indent=2))
 
         job["report"] = report
