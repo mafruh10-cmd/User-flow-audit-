@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>User Flow Audit</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #0d0d0f;
+    --surface: #18181b;
+    --surface-2: #1f1f23;
+    --border: #2e2e34;
+    --text: #e4e4e7;
+    --text-muted: #71717a;
+    --accent: #6366f1;
+    --accent-hover: #4f52d8;
+    --critical: #ef4444;
+    --major: #f97316;
+    --minor: #eab308;
+    --success: #22c55e;
+    --radius: 10px;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+
+  body { background: var(--bg); color: var(--text); font-family: var(--font); min-height: 100vh; padding: 40px 20px; }
+  .container { max-width: 880px; margin: 0 auto; }
+
+  header { margin-bottom: 48px; }
+  header h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.5px; }
+  header p { color: var(--text-muted); margin-top: 6px; font-size: 14px; }
+
+  /* Input card */
+  .input-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 28px;
+  }
+  .input-card h2 { font-size: 15px; font-weight: 600; margin-bottom: 20px; }
+
+  .field { margin-bottom: 16px; }
+  .field label { display: block; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-muted); margin-bottom: 7px; }
+  .field input {
+    width: 100%;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 11px 14px;
+    font-size: 14px;
+    color: var(--text);
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  .field input:focus { border-color: var(--accent); }
+  .field input::placeholder { color: var(--text-muted); }
+
+  .hint { font-size: 12px; color: var(--text-muted); margin-top: 5px; }
+  .hint a { color: var(--accent); text-decoration: none; }
+
+  .btn {
+    width: 100%;
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 13px 28px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s;
+    margin-top: 8px;
+  }
+  .btn:hover { background: var(--accent-hover); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  /* Error */
+  .error-box {
+    display: none;
+    background: rgba(239,68,68,0.1);
+    border: 1px solid rgba(239,68,68,0.3);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+    color: var(--critical);
+    font-size: 13px;
+    margin-top: 14px;
+  }
+  .error-box.visible { display: block; }
+
+  /* Progress */
+  .progress-section {
+    display: none;
+    margin-top: 28px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 24px;
+  }
+  .progress-section.visible { display: block; }
+
+  .progress-current {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--accent);
+    margin-bottom: 12px;
+    min-height: 20px;
+  }
+  .progress-bar-track { height: 6px; background: var(--surface-2); border-radius: 99px; overflow: hidden; margin-bottom: 20px; }
+  .progress-bar-fill { height: 100%; background: var(--accent); border-radius: 99px; transition: width 0.4s ease; width: 0%; }
+
+  .progress-log {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 220px;
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+  .progress-log::-webkit-scrollbar { width: 4px; }
+  .progress-log::-webkit-scrollbar-track { background: transparent; }
+  .progress-log::-webkit-scrollbar-thumb { background: var(--border); border-radius: 99px; }
+
+  .log-entry {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    font-size: 13px;
+    color: var(--text-muted);
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    animation: fadeIn 0.2s ease;
+  }
+  .log-entry.active {
+    color: var(--text);
+    background: rgba(99,102,241,0.08);
+    border: 1px solid rgba(99,102,241,0.2);
+  }
+  .log-entry.done { color: var(--text-muted); }
+  .log-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--border);
+    flex-shrink: 0;
+    margin-top: 4px;
+  }
+  .log-entry.active .log-dot { background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+  .log-entry.done .log-dot { background: var(--success); }
+  .log-text { flex: 1; line-height: 1.4; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+  /* Report */
+  #report-section { margin-top: 48px; display: none; }
+  #report-section.visible { display: block; }
+
+  .report-title { font-size: 20px; font-weight: 700; margin-bottom: 20px; }
+
+  .summary-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 12px;
+    margin-bottom: 36px;
+  }
+  .summary-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; text-align: center; }
+  .summary-card .value { font-size: 32px; font-weight: 700; line-height: 1; }
+  .summary-card .label { font-size: 11px; color: var(--text-muted); margin-top: 6px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .summary-card.critical .value { color: var(--critical); }
+  .summary-card.major .value { color: var(--major); }
+  .summary-card.minor .value { color: var(--minor); }
+
+  /* Flow path */
+  .flow-path {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 36px;
+    padding: 16px 18px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    font-size: 13px;
+  }
+  .flow-path .flow-label { color: var(--text-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; margin-right: 8px; }
+  .flow-screen {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .flow-arrow { color: var(--text-muted); font-size: 12px; }
+
+  /* Screen cards */
+  .screen-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 16px; overflow: hidden; }
+  .screen-header { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; cursor: pointer; user-select: none; gap: 12px; }
+  .screen-header:hover { background: var(--surface-2); }
+  .screen-left { flex: 1; min-width: 0; }
+  .screen-title { font-size: 15px; font-weight: 600; }
+  .screen-meta { font-size: 12px; color: var(--text-muted); margin-top: 3px; }
+  .screen-badges { display: flex; gap: 6px; flex-shrink: 0; flex-wrap: wrap; }
+  .badge { font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 99px; }
+  .badge.critical { background: rgba(239,68,68,0.15); color: var(--critical); }
+  .badge.major { background: rgba(249,115,22,0.15); color: var(--major); }
+  .badge.minor { background: rgba(234,179,8,0.15); color: var(--minor); }
+  .badge.flow { background: rgba(99,102,241,0.15); color: var(--accent); }
+  .chevron { color: var(--text-muted); font-size: 12px; transition: transform 0.2s; flex-shrink: 0; }
+  .screen-card.open .chevron { transform: rotate(180deg); }
+
+  .screen-body { display: none; padding: 0 20px 20px; }
+  .screen-card.open .screen-body { display: block; }
+
+  /* Actions row */
+  .actions-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+    padding: 12px 14px;
+    background: var(--surface-2);
+    border-radius: 8px;
+  }
+  .action-chip {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 99px;
+    padding: 4px 12px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  /* Issue sections */
+  .issue-section { margin-bottom: 20px; }
+  .issue-section-title {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--text-muted);
+    margin-bottom: 10px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+  }
+  .issues-list { display: flex; flex-direction: column; gap: 10px; }
+  .issue-item {
+    border-left: 3px solid var(--border);
+    padding: 11px 13px;
+    background: var(--surface-2);
+    border-radius: 0 8px 8px 0;
+  }
+  .issue-item.critical { border-left-color: var(--critical); }
+  .issue-item.major { border-left-color: var(--major); }
+  .issue-item.minor { border-left-color: var(--minor); }
+  .issue-top { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; flex-wrap: wrap; }
+  .issue-element { font-size: 11px; color: var(--accent); font-weight: 600; }
+  .issue-category { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; color: var(--text-muted); }
+  .issue-text { font-size: 14px; font-weight: 500; margin-bottom: 5px; }
+  .issue-principle { font-size: 12px; color: var(--accent); margin-bottom: 5px; font-style: italic; }
+  .issue-rec { font-size: 13px; color: var(--text-muted); line-height: 1.5; }
+  .issue-rec strong { color: var(--text); font-weight: 500; }
+  .no-issues { font-size: 13px; color: var(--success); padding: 8px 0; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <header>
+    <h1>User Flow Audit</h1>
+    <p>Paste a Figma prototype URL to get a per-screen UX audit with hotspot analysis.</p>
+  </header>
+
+  <div class="input-card">
+    <h2>Figma Prototype</h2>
+    <div class="field">
+      <label>Prototype URL</label>
+      <input type="url" id="figmaUrl" placeholder="https://www.figma.com/proto/..." />
+    </div>
+    <div class="field">
+      <label>Personal Access Token</label>
+      <input type="password" id="figmaToken" placeholder="figd_..." />
+      <p class="hint">Generate at Figma → Settings → Security → Personal access tokens</p>
+    </div>
+    <button class="btn" id="auditBtn">Run Audit</button>
+    <div class="error-box" id="errorBox"></div>
+  </div>
+
+  <div class="progress-section" id="progressSection">
+    <div class="progress-current" id="progressCurrent">Connecting to Figma...</div>
+    <div class="progress-bar-track">
+      <div class="progress-bar-fill" id="progressFill"></div>
+    </div>
+    <div class="progress-log" id="progressLog"></div>
+  </div>
+
+  <div id="report-section">
+    <div class="report-title">Audit Report</div>
+    <div class="summary-cards" id="summaryCards"></div>
+    <div class="flow-path" id="flowPath"></div>
+    <div id="screensContainer"></div>
+  </div>
+
+</div>
+
+<script>
+  const figmaUrl = document.getElementById('figmaUrl');
+  const figmaToken = document.getElementById('figmaToken');
+  const auditBtn = document.getElementById('auditBtn');
+  const progressSection = document.getElementById('progressSection');
+  const progressCurrent = document.getElementById('progressCurrent');
+  const progressFill = document.getElementById('progressFill');
+  const progressLog = document.getElementById('progressLog');
+  const reportSection = document.getElementById('report-section');
+  const summaryCards = document.getElementById('summaryCards');
+  const flowPath = document.getElementById('flowPath');
+  const screensContainer = document.getElementById('screensContainer');
+  const errorBox = document.getElementById('errorBox');
+
+  let jobId = null;
+
+  function showError(msg) { errorBox.textContent = msg; errorBox.classList.add('visible'); }
+  function hideError() { errorBox.classList.remove('visible'); }
+
+  function addLogEntry(msg) {
+    // Mark previous active as done
+    const prev = progressLog.querySelector('.log-entry.active');
+    if (prev) { prev.classList.remove('active'); prev.classList.add('done'); prev.querySelector('.log-dot').style.background = 'var(--success)'; }
+
+    const entry = document.createElement('div');
+    entry.className = 'log-entry active';
+    entry.innerHTML = `<span class="log-dot"></span><span class="log-text">${esc(msg)}</span>`;
+    progressLog.appendChild(entry);
+    progressLog.scrollTop = progressLog.scrollHeight;
+  }
+
+  auditBtn.addEventListener('click', async () => {
+    const url = figmaUrl.value.trim();
+    const token = figmaToken.value.trim();
+    if (!url) return showError('Please enter a Figma prototype URL.');
+    if (!token) return showError('Please enter your Figma personal access token.');
+
+    hideError();
+    auditBtn.disabled = true;
+    progressSection.classList.add('visible');
+    reportSection.style.display = 'none';
+    progressLog.innerHTML = '';
+    progressFill.style.width = '0%';
+    progressCurrent.textContent = 'Starting audit...';
+    addLogEntry('Starting audit...');
+
+    let res;
+    try {
+      res = await fetch('/audit/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ figma_url: url, figma_token: token }),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.detail || 'Failed to start audit');
+      }
+      const data = await res.json();
+      jobId = data.job_id;
+    } catch (e) {
+      showError(e.message);
+      auditBtn.disabled = false;
+      progressSection.classList.remove('visible');
+      return;
+    }
+
+    // SSE progress
+    const evtSource = new EventSource(`/audit/progress/${jobId}`);
+    evtSource.onmessage = async (e) => {
+      const data = JSON.parse(e.data);
+
+      if (data.status === 'error') {
+        evtSource.close();
+        showError('Audit error: ' + data.error);
+        auditBtn.disabled = false;
+        return;
+      }
+
+      // Add new log entries
+      if (data.new_logs && data.new_logs.length) {
+        data.new_logs.forEach(msg => {
+          progressCurrent.textContent = msg;
+          addLogEntry(msg);
+        });
+      }
+
+      // Update progress bar
+      let pct = 2;
+      if (data.step === 'load_frames' && data.step_total > 0) {
+        pct = 10 + Math.round((data.step_progress / data.step_total) * 20);
+      } else if (data.step === 'export') {
+        pct = 35;
+      } else if (data.step === 'download' && data.step_total > 0) {
+        pct = 40 + Math.round((data.step_progress / data.step_total) * 15);
+      } else if (data.step === 'analyze' && data.total > 0) {
+        pct = 55 + Math.round((data.progress / data.total) * 40);
+      } else if (data.status === 'complete') {
+        pct = 100;
+      }
+      progressFill.style.width = pct + '%';
+
+      if (data.status === 'complete') {
+        evtSource.close();
+        await loadReport();
+      }
+    };
+
+    evtSource.onerror = () => {
+      evtSource.close();
+      showError('Lost connection to server.');
+      auditBtn.disabled = false;
+    };
+  });
+
+  async function loadReport() {
+    const r = await fetch(`/audit/report/${jobId}`);
+    if (!r.ok) { showError('Failed to load report.'); return; }
+    const report = await r.json();
+    renderReport(report);
+    progressSection.classList.remove('visible');
+    reportSection.style.display = 'block';
+    reportSection.scrollIntoView({ behavior: 'smooth' });
+    auditBtn.disabled = false;
+    auditBtn.textContent = 'Audit Another Prototype';
+  }
+
+  function renderReport(report) {
+    const s = report.summary;
+    summaryCards.innerHTML = `
+      <div class="summary-card"><div class="value">${s.total_screens}</div><div class="label">Screens</div></div>
+      <div class="summary-card"><div class="value">${s.total_issues}</div><div class="label">Issues</div></div>
+      <div class="summary-card critical"><div class="value">${s.critical}</div><div class="label">Critical</div></div>
+      <div class="summary-card major"><div class="value">${s.major}</div><div class="label">Major</div></div>
+      <div class="summary-card minor"><div class="value">${s.minor}</div><div class="label">Minor</div></div>
+    `;
+
+    // Flow path
+    const ordered = [...report.screens].sort((a, b) => a.screen_order - b.screen_order);
+    let pathHtml = '<span class="flow-label">Flow</span>';
+    ordered.forEach((screen, i) => {
+      pathHtml += `<span class="flow-screen">${esc(screen.screen_name)}</span>`;
+      if (i < ordered.length - 1) pathHtml += '<span class="flow-arrow">→</span>';
+    });
+    flowPath.innerHTML = pathHtml;
+
+    screensContainer.innerHTML = '';
+    ordered.forEach((screen, idx) => {
+      screensContainer.appendChild(buildScreenCard(screen, idx));
+    });
+  }
+
+  function buildScreenCard(screen, idx) {
+    const card = document.createElement('div');
+    card.className = 'screen-card' + (idx === 0 ? ' open' : '');
+
+    const c = screen.issue_counts;
+    const badges = [
+      c.critical > 0 ? `<span class="badge critical">${c.critical} Critical</span>` : '',
+      c.major > 0 ? `<span class="badge major">${c.major} Major</span>` : '',
+      c.minor > 0 ? `<span class="badge minor">${c.minor} Minor</span>` : '',
+      screen.flow_position === 'Dead End' ? `<span class="badge flow">Dead End</span>` : '',
+    ].filter(Boolean).join('');
+
+    const metaParts = [
+      screen.flow_position,
+      `${screen.hotspot_count} hotspot${screen.hotspot_count !== 1 ? 's' : ''}`,
+      `${screen.total_issues} issue${screen.total_issues !== 1 ? 's' : ''}`,
+    ].filter(Boolean);
+
+    const actions = screen.user_actions_available.length
+      ? screen.user_actions_available.map(a => `<span class="action-chip">${esc(a)}</span>`).join('')
+      : '<span class="action-chip">No actions detected</span>';
+
+    const hotspotIssuesHtml = buildIssueList(screen.hotspot_issues, 'element');
+    const visualIssuesHtml = buildIssueList(screen.visual_ux_issues);
+    const flowIssuesHtml = buildIssueList(screen.flow_issues);
+
+    const allEmpty = !screen.hotspot_issues.length && !screen.visual_ux_issues.length && !screen.flow_issues.length;
+
+    card.innerHTML = `
+      <div class="screen-header">
+        <div class="screen-left">
+          <div class="screen-title">${esc(screen.screen_name)}</div>
+          <div class="screen-meta">${metaParts.join(' · ')}</div>
+        </div>
+        <div class="screen-badges">${badges || '<span style="font-size:12px;color:var(--success)">No issues</span>'}</div>
+        <span class="chevron">&#9660;</span>
+      </div>
+      <div class="screen-body">
+        <div class="actions-row">${actions}</div>
+        ${allEmpty ? '<p class="no-issues">No UX issues detected on this screen.</p>' : `
+          ${screen.hotspot_issues.length ? `<div class="issue-section"><div class="issue-section-title">Hotspot Issues</div><div class="issues-list">${hotspotIssuesHtml}</div></div>` : ''}
+          ${screen.visual_ux_issues.length ? `<div class="issue-section"><div class="issue-section-title">Visual & UX Issues</div><div class="issues-list">${visualIssuesHtml}</div></div>` : ''}
+          ${screen.flow_issues.length ? `<div class="issue-section"><div class="issue-section-title">Flow Issues</div><div class="issues-list">${flowIssuesHtml}</div></div>` : ''}
+        `}
+      </div>
+    `;
+
+    card.querySelector('.screen-header').addEventListener('click', () => card.classList.toggle('open'));
+    return card;
+  }
+
+  function buildIssueList(issues, elementField) {
+    return issues.map(issue => `
+      <div class="issue-item ${issue.severity || 'minor'}">
+        <div class="issue-top">
+          <span class="badge ${issue.severity || 'minor'}">${cap(issue.severity || 'minor')}</span>
+          ${issue.category ? `<span class="issue-category">${esc(issue.category)}</span>` : ''}
+          ${elementField && issue[elementField] ? `<span class="issue-element">${esc(issue[elementField])}</span>` : ''}
+        </div>
+        <div class="issue-text">${esc(issue.issue || '')}</div>
+        ${issue.principle ? `<div class="issue-principle">Principle: ${esc(issue.principle)}</div>` : ''}
+        <div class="issue-rec"><strong>Fix:</strong> ${esc(issue.recommendation || '')}</div>
+      </div>
+    `).join('');
+  }
+
+  function esc(str) {
+    return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+  function cap(str) { return str.charAt(0).toUpperCase() + str.slice(1); }
+</script>
+</body>
+</html>
